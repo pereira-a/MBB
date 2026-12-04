@@ -1,11 +1,11 @@
 --[[
 
 	Addon to reduces minimap buttons and makes them accessible through a menu!
-	
+
 	Author: karlsnyder
-	
+
 	Previous Authors: Tunhadil, Fixed by Pericles for patch 2.23 til 4.0, fixed by yossa for patch 4.0.1, updated for 4.2+ by karlsnyder
-	
+
 ]]
 
 MBB_Version = "4.0.29";
@@ -30,7 +30,8 @@ MBB_DefaultOptions = {
 	["CollapseTimeout"] = 1,
 	["ExpandDirection"] = 1,
 	["MaxButtonsPerLine"] = 0,
-	["AltExpandDirection"] = 4
+	["AltExpandDirection"] = 4,
+	["Hidden"] = 0                 -- 0 = MBB minimap button visible, 1 = hidden
 };
 
 
@@ -131,7 +132,7 @@ function MBB_OnLoad()
 --	hooksecurefunc("SecureHandlerClickTemplate_onclick", MBB_SecureOnClick);
 --	hooksecurefunc("SecureHandlerClickTemplate_OnEnter", MBB_SecureOnEnter);
 --	hooksecurefunc("SecureHandlerClickTemplate_OnLeave", MBB_SecureOnLeave);
-	
+
 	if( AceLibrary ) then
 		if( AceLibrary:HasInstance(MBB_FuBar_MinimapContainer) ) then
 			AceLibrary(MBB_FuBar_MinimapContainer).oldAddPlugin = AceLibrary(MBB_FuBar_MinimapContainer).AddPlugin;
@@ -141,7 +142,7 @@ function MBB_OnLoad()
 				local value = AceLibrary(MBB_FuBar_MinimapContainer):oldAddPlugin(plugin);
 				local button = plugin.minimapFrame:GetName();
 				local frame = _G[button]
-				
+
 				if( not frame.oshow ) then
 					MBB_PrepareButton(button);
 					--if( not MBB_IsExcluded(button) ) then
@@ -150,27 +151,27 @@ function MBB_OnLoad()
 						MBB_SetPositions();
 					end
 				end
-				
+
 				return value;
 			end
-			
+
 			AceLibrary(MBB_FuBar_MinimapContainer).oldRemovePlugin = AceLibrary(MBB_FuBar_MinimapContainer).RemovePlugin;
 			AceLibrary(MBB_FuBar_MinimapContainer).RemovePlugin = function(...)
 				local self = select(1, ...);
 				local plugin = select(2, ...);
 				local button = plugin.minimapFrame:GetName();
 				local frame = _G[button]
-				
+
 				if( not frame.oshow ) then
 					MBB_PrepareButton(button);
 				end
-				
+
 				local value = AceLibrary(MBB_FuBar_MinimapContainer):oldRemovePlugin(plugin);
 				return value;
 			end
 		end
 	end
-	
+
 	MBBFrame:RegisterEvent("ADDON_LOADED");
 	SLASH_MBB1 = "/mbb";
 	SLASH_MBB2 = "/minimapbuttonbag";
@@ -181,7 +182,7 @@ end
 function MBB_SlashHandler(cmd)
 	if( cmd == "buttons" ) then
 		MBB_Print("MBB Buttons:");
-		
+
 		if( #MBB_Buttons > 0 ) then
 			for i,name in ipairs(MBB_Buttons) do
 				MBB_Print("  " .. name);
@@ -189,11 +190,15 @@ function MBB_SlashHandler(cmd)
 		else
 			MBB_Print("No Minimap buttons are currently stored.");
 		end
+	elseif( cmd == "hide" ) then
+		-- Toggle the visibility of the MBB minimap button.
+		-- Typing "/mbb hide" while it is already hidden restores it.
+		MBB_ToggleHidden();
 	elseif( string.sub(cmd, 1, 6) == "debug " ) then
 		local iStart, iEnd, sFrame = string.find(cmd, "debug (.+)");
-		
+
 		local hasClick, hasMouseUp, hasMouseDown, hasEnter, hasLeave = MBB_TestFrame(sFrame);
-		
+
 		MBB_Debug("Frame: " .. sFrame);
 		if( hasClick ) then
 			MBB_Debug("  has OnClick script");
@@ -225,15 +230,19 @@ function MBB_SlashHandler(cmd)
 		MBB_ResetButtonPosition()
 	elseif( cmd == "reset all" ) then
 		MBB_Options = MBB_DefaultOptions;
-		
+
 		-- Reset the main button position.
 		MBB_ResetButtonPosition()
-		
+
 		for i=1,table.maxn(MBB_Exclude) do
 			MBB_AddButton(MBB_Exclude[i]);
 		end
-		
+
 		MBB_SetPositions();
+
+		-- "reset all" restores every default, so make sure the button is shown again.
+		MBB_Options.Hidden = 0;
+		MBB_ApplyHidden();
 	elseif( cmd == "errors" ) then
 		if( table.maxn(MBB_DebugInfo) > 0 ) then
 			for name, arr in pairs(MBB_DebugInfo) do
@@ -251,7 +260,40 @@ function MBB_SlashHandler(cmd)
 		MBB_Print(MBB_HELP2);
 		MBB_Print(MBB_HELP3);
 		MBB_Print(MBB_HELP4);
+		-- Use the localized help string if present, otherwise fall back to English.
+		MBB_Print(MBB_HELP5 or "  |c00ffffffhide|r: Toggles the MBB minimap button (hide / show)");
 	end
+end
+
+-- Apply the current hidden state to the MBB minimap button.
+--
+-- IMPORTANT: we do NOT call MBB_MinimapButtonFrame:Hide(). Its OnUpdate script
+-- (defined in MBB.xml) is what periodically scans the minimap and collects the
+-- other addon buttons into the bag, and OnUpdate does not fire on a hidden
+-- frame. So hiding the frame silently stops button collection. Instead we make
+-- the button invisible and non-interactive but keep it shown, which keeps the
+-- OnUpdate scan running.
+function MBB_ApplyHidden()
+	if( MBB_Options.Hidden == 1 ) then
+		MBB_MinimapButtonFrame:SetAlpha(0);
+		MBB_MinimapButtonFrame:EnableMouse(false);
+	else
+		MBB_MinimapButtonFrame:SetAlpha(1);
+		MBB_MinimapButtonFrame:EnableMouse(true);
+	end
+end
+
+-- Toggle the MBB minimap button between hidden and shown, persisting the
+-- choice in MBB_Options (a SavedVariablePerCharacter declared in MBB.toc).
+function MBB_ToggleHidden()
+	if( MBB_Options.Hidden == 1 ) then
+		MBB_Options.Hidden = 0;
+		MBB_Print("MBB minimap button shown.");
+	else
+		MBB_Options.Hidden = 1;
+		MBB_Print("MBB minimap button hidden. Type /mbb hide again to restore it.");
+	end
+	MBB_ApplyHidden();
 end
 
 function MBB_TestFrame(name)
@@ -261,7 +303,7 @@ function MBB_TestFrame(name)
 	local hasEnter = false;
 	local hasLeave = false;
 	local testframe = _G[name]
-	
+
 	if( testframe ) then
 		if( not testframe.HasScript ) then
 			if( testframe:GetName() ) then
@@ -305,7 +347,7 @@ function MBB_TestFrame(name)
 			end
 		end
 	end
-	
+
 	return hasClick, hasMouseUp, hasMouseDown, hasEnter, hasLeave;
 end
 
@@ -323,6 +365,9 @@ function MBB_OnEvent(self, event, ...)
 		MBB_Options = MBB_DefaultOptions;
 	end
 	MBB_SetButtonPosition();
+
+	-- Restore the saved hidden state after the button position is set.
+	MBB_ApplyHidden();
 end
 
 function MBB_PrepareButton(name)
@@ -344,14 +389,14 @@ function MBB_PrepareButton(name)
 			end
 		end
 	end
-	
+
 	if( buttonframe ) then
 		if( buttonframe.RegisterForClicks ) then
 			buttonframe:RegisterForClicks("LeftButtonDown","RightButtonDown");
 		end
-		
+
 		buttonframe.isvisible = buttonframe:IsVisible();
-		
+
 		if( buttonframe.hasParentFrame ) then
 			local parent = buttonframe:GetParent();
 			parent.MBBChild = buttonframe:GetName();
@@ -387,7 +432,7 @@ function MBB_PrepareButton(name)
 				end
 			end
 		end
-		
+
 		buttonframe.oshow = buttonframe.Show;
 		buttonframe.Show = function(...)
 			local innerframe = select(1, ...);
@@ -417,7 +462,7 @@ function MBB_PrepareButton(name)
 				MBB_SetPositions();
 			end
 		end
-		
+
 		if( buttonframe:HasScript("OnClick") and not hasHeader ) then
 			buttonframe.oclick = buttonframe:GetScript("OnClick");
 			buttonframe:SetScript("OnClick", function(...)
@@ -511,7 +556,7 @@ end
 
 function MBB_AddButton(name)
 	local child = _G[name]
-	
+
 	child.opoint = {child:GetPoint()};
 	if( not child.opoint[1] ) then
 		child.opoint = {"TOP", Minimap, "BOTTOM", 0, 0};
@@ -542,7 +587,7 @@ end
 
 function MBB_RestoreButton(name)
 	local button = _G[name]
-	
+
 	button.oclearallpoints(button);
 	button.osetpoint(button, button.opoint[1], button.opoint[2], button.opoint[3], button.opoint[4], button.opoint[5]);
 	button:SetHeight(button.osize[1]);
@@ -556,7 +601,7 @@ function MBB_RestoreButton(name)
 	else
 		button.oshow(button);
 	end
-	
+
 	table.insert(MBB_Exclude, name);
 	local i = MBB_IsInArray(MBB_Buttons, button:GetName());
 	if( i ) then
@@ -577,7 +622,7 @@ function MBB_SetPositions()
 		[3] = {5, 0},
 		[4] = {0, -5}
 	};
-	
+
 	local pos = {0, 0};
 	local parentid = 0;
 	local firstid = 1;
@@ -594,7 +639,7 @@ function MBB_SetPositions()
 			else
 				parent = _G[MBB_Buttons[parentid]]
 			end
-			
+
 			if( not MBB_IsInArray(MBB_IgnoreSize, name) ) then
 				if( MBB_ExtraSize[name] ) then
 					local func = MBB_ExtraSize[name];
@@ -604,9 +649,9 @@ function MBB_SetPositions()
 					positionframe:SetWidth(31);
 				end
 			end
-			
+
 			local direction;
-			
+
 			if( MBB_Options.MaxButtonsPerLine > 0 and count > MBB_Options.MaxButtonsPerLine ) then
 				parent = _G[MBB_Buttons[firstid]]
 				direction = {directions[MBB_Options.AltExpandDirection][1], directions[MBB_Options.AltExpandDirection][2]};
@@ -626,10 +671,10 @@ function MBB_SetPositions()
 				end
 				count = count + 1;
 			end
-			
+
 			positionframe.oclearallpoints(positionframe);
 			positionframe.osetpoint(positionframe, direction[1], parent, direction[2], pos[1], pos[2]);
-			
+
 			parentid = i;
 		end
 	end
@@ -716,7 +761,7 @@ function MBB_IsKnownButton(name, opt)
 	if( not opt ) then
 		opt = 1;
 	end
-	
+
 	if( opt <= 1 ) then
 		for _, button in ipairs(MBB_Buttons) do
 			if( button == name ) then
@@ -738,7 +783,7 @@ function MBB_IsKnownButton(name, opt)
 			end
 		end
 	end
-	
+
 	return false;
 end
 
@@ -753,7 +798,7 @@ end
 function MBB_OnUpdate(elapsed)
 	if( MBB_CheckTime >= 3 ) then
 		MBB_CheckTime = 0;
-		
+
 		local children = {Minimap:GetChildren()};
 		for _, child in ipairs(children) do
 			if( child:GetName() and not child.oshow and ((child:HasScript("OnClick") and not MBB_IsKnownButton(child:GetName(), 3)) or (MBB_isButtonToBeIncluded(child:GetName()))) ) then
@@ -767,7 +812,7 @@ function MBB_OnUpdate(elapsed)
 	else
 		MBB_CheckTime = MBB_CheckTime + elapsed;
 	end
-	
+
 	if( MBB_DragFlag == 1 and MBB_Options.AttachToMinimap == 1 ) then
 		local xpos,ypos = GetCursorPosition();
 		local xmin,ymin = Minimap:GetLeft(), Minimap:GetBottom();
@@ -776,10 +821,10 @@ function MBB_OnUpdate(elapsed)
 		ypos = ypos/Minimap:GetEffectiveScale()-ymin-70;
 
 		local angle = math.deg(math.atan2(ypos,xpos));
-		
+
 		MBB_MinimapButtonFrame:SetPoint("TOPLEFT", Minimap, "TOPLEFT", 83-(cos(angle)*99), -83+(sin(angle)*99));
 	end
-	
+
 	if( MBB_Options.CollapseTimeout and MBB_Options.CollapseTimeout ~= 0 ) then
 		if( MBB_ShowTimeout >= MBB_Options.CollapseTimeout and MBB_IsShown == 1 ) then
 			MBB_HideButtons();
@@ -794,7 +839,7 @@ function MBB_ResetButtonPosition()
 	MBB_Options.AttachToMinimap = MBB_DefaultOptions.AttachToMinimap;
 	MBB_Options.ButtonPos = MBB_DefaultOptions.ButtonPos;
 	MBB_Options.DetachedButtonPos = MBB_DefaultOptions.DetachedButtonPos;
-	
+
 	MBB_SetButtonPosition();
 end
 
@@ -821,7 +866,7 @@ function MBB_RadioButton_OnClick(id, alt)
 		[3] = "Right",
 		[4] = "Bottom"
 	};
-	
+
 	for i,name in ipairs(buttons) do
 		if( i == id ) then
 			_G["MBB_OptionsFrame_" .. name .. substring .. "Radio"]:SetChecked(true)
@@ -838,19 +883,19 @@ function MBB_UpdateAltRadioButtons()
 		[3] = "Right",
 		[4] = "Bottom"
 	};
-	
+
 	local exchecked = 1;
-	
+
 	for i,name in pairs(buttons) do
 		if( _G["MBB_OptionsFrame_" .. name .. "Radio"]:GetChecked() ) then
 			exchecked = i;
 			break;
 		end
 	end
-	
+
 	local checked = false;
 	local textbox = _G["MBB_OptionsFrame_MaxButtonsTextBox"]
-	
+
 	for i,name in pairs(buttons) do
 		local radio = _G["MBB_OptionsFrame_" .. name .. "AltRadio"]
 		local label = _G["MBB_OptionsFrame_" .. name .. "AltRadioLabel"]
@@ -880,7 +925,7 @@ function MBB_UpdateAltRadioButtons()
 			end
 		end
 	end
-	
+
 	if( not checked and tonumber(textbox:GetText()) ~= 0 and textbox:GetText() ~= "" ) then
 		if( exchecked % 2 == 1 ) then
 			_G["MBB_OptionsFrame_TopAltRadio"]:SetChecked(true);
@@ -970,7 +1015,7 @@ function MBB_SecureOnLeave(self)
 		if( MBB_IsInArray(MBB_Buttons, name) ) then
 			MBB_ShowTimeout = 0;
 		elseif( MBB_IsInArray(MBB_Exclude, name) ) then
-		
+
 		end
 	end
 end
@@ -992,7 +1037,7 @@ function MBB_NotSureIfThisIsNeeded()
 			table.insert(children, childframe);
 		end
 	end
-	
+
 	for _,child in ipairs(children) do
 		if( child:GetName() ) then
 			local ignore = false;
@@ -1012,12 +1057,12 @@ function MBB_NotSureIfThisIsNeeded()
 						end
 					end
 				end
-				
+
 				local hasClick, hasMouseUp, hasMouseDown, hasEnter, hasLeave = MBB_TestFrame(child:GetName());
-				
+
 				if( hasClick or hasMouseUp or hasMouseDown ) then
 					local name = child:GetName();
-					
+
 					MBB_PrepareButton(name);
 					if( not MBB_IsInArray(MBB_Exclude, name) ) then
 						if( child:IsVisible() ) then
@@ -1038,6 +1083,6 @@ function MBB_NotSureIfThisIsNeeded()
 			end
 		end
 	end
-	
+
 	MBB_SetPositions()
 end
