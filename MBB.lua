@@ -405,6 +405,19 @@ function MBB_PrepareButton(name)
 				--end
 			end
 		end
+		-- SetShown is its own C method and doesn't call the Show above, so
+		-- SetShown(true) showed a collected button while the bar was closed.
+		-- Send it through Show; SetShown(false) works as before.
+		if( buttonframe.SetShown and not buttonframe.osetshown ) then
+			buttonframe.osetshown = buttonframe.SetShown;
+			buttonframe.SetShown = function(self, shown)
+				if( shown ) then
+					self:Show();
+				else
+					self.osetshown(self, false);
+				end
+			end
+		end
 		buttonframe.ohide = buttonframe.Hide;
 		buttonframe.Hide = function(...)
 			local innerframe = select(1, ...);
